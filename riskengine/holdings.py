@@ -11,6 +11,8 @@ from riskengine import database, edgar
 logger = logging.getLogger(__name__)
 
 CUSIP_OVERRIDES_PATH = Path(__file__).with_name("cusip_overrides.csv")
+# A quarter end plus the 45-day filing deadline, with a margin for late filers.
+STALE_FILING_DAYS = 150
 
 
 def load_holdings_csv(path: Path | str) -> pd.DataFrame:
@@ -59,6 +61,10 @@ def load_holdings_13f(
     session = edgar.edgar_session(user_agent)
     filing = edgar.find_latest_13f(cik, session)
     logger.info("Latest 13F-HR: %s, period %s, filed %s", filing.filer_name, filing.report_date, filing.filing_date)
+    age_days = (pd.Timestamp.today() - pd.Timestamp(filing.report_date)).days
+    if age_days > STALE_FILING_DAYS:
+        # Filers that switch to 13F-NT (holdings reported by an affiliate) leave an old 13F-HR as their latest.
+        logger.warning("Latest 13F-HR is %d days old; this filer may now report under another entity", age_days)
     positions = edgar.parse_information_table(edgar.fetch_information_table(filing, session))
 
     cusip_map = database.load_cusip_map(connection)
