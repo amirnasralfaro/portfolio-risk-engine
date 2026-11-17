@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from riskengine.edgar import edgar_session, normalize_ticker, parse_information_table
+from riskengine.edgar import edgar_session, figi_id_type, normalize_ticker, parse_information_table
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_infotable.xml"
 
@@ -31,3 +31,8 @@ def test_edgar_session_rejects_missing_contact():
         edgar_session("")
     with pytest.raises(ValueError):
         edgar_session("just a name")
+
+
+def test_foreign_issuers_use_cins():
+    assert figi_id_type("H1467J104") == "ID_CINS"
+    assert figi_id_type("037833100") == "ID_CUSIP"

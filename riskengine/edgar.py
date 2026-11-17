@@ -149,6 +149,11 @@ def normalize_ticker(raw_ticker: str) -> str:
     return raw_ticker.strip().upper().replace("/", "-").replace(".", "-").replace(" ", "-")
 
 
+def figi_id_type(cusip: str) -> str:
+    """OpenFIGI identifier type: CINS for foreign issuers (first character a letter), else CUSIP."""
+    return "ID_CINS" if cusip[:1].isalpha() else "ID_CUSIP"
+
+
 def map_cusips_to_tickers(cusips: list[str], session: requests.Session | None = None) -> dict[str, str]:
     """Map CUSIPs to US tickers with the OpenFIGI API.
 
@@ -159,7 +164,7 @@ def map_cusips_to_tickers(cusips: list[str], session: requests.Session | None = 
     mapping: dict[str, str] = {}
     for batch_start in range(0, len(cusips), OPENFIGI_BATCH_SIZE):
         batch = cusips[batch_start : batch_start + OPENFIGI_BATCH_SIZE]
-        jobs = [{"idType": "ID_CUSIP", "idValue": cusip, "exchCode": "US"} for cusip in batch]
+        jobs = [{"idType": figi_id_type(cusip), "idValue": cusip, "exchCode": "US"} for cusip in batch]
         response = _post_with_retry(session, jobs)
         for cusip, result in zip(batch, response):
             matches = result.get("data") or []
