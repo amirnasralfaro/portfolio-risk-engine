@@ -182,7 +182,7 @@ def run(
     futures_hedge = hedging.size_futures_hedge(portfolio_value, summary.beta, market, settings)
 
     # Joint one-day history of holdings, SPY and VIX: the common input to every method.
-    factors = pd.concat([asset_returns, vix_log_change], axis=1).dropna()
+    factors = pd.concat([asset_returns, vix_log_change], axis=1, sort=True).dropna()
     historical = factors.join(portfolio_returns, how="inner")
     simulated = var.simulate_joint_returns(factors, settings.monte_carlo_paths, settings.random_seed)
     simulated_portfolio_pnl = simulated[tickers].to_numpy() @ market_values.to_numpy()
