@@ -1,0 +1,2 @@
+# Manual CUSIP -> ticker fixes for securities OpenFIGI can't map. Tickers use Yahoo notation.
+cusip,ticker
