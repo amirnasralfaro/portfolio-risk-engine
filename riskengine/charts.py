@@ -53,7 +53,9 @@ def _compact_dollars(value: float, _position=None) -> str:
         return f"{sign}${value / 1e9:,.1f}bn"
     if value >= 1e6:
         return f"{sign}${value / 1e6:,.0f}m"
-    return f"{sign}${value / 1e3:,.0f}k"
+    if value >= 1e3:
+        return f"{sign}${value / 1e3:,.0f}k"
+    return f"{sign}${value:,.0f}"
 
 
 MILLIONS = FuncFormatter(_compact_dollars)
@@ -177,6 +179,6 @@ def stress_comparison(comparisons, path: Path) -> Path:
     values = {c.name: [-c.stress_pnl[name] for name in scenarios] for c in comparisons}
     figure, axis = plt.subplots(figsize=(8.5, 4))
     _strategy_bars(axis, scenarios, values)
-    axis.set_ylabel("Loss (instantaneous shock)")
+    axis.set_ylabel("Loss (below zero = gain)")
     axis.set_title("Stress-test losses by hedge")
     return _save(figure, path)

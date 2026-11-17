@@ -222,7 +222,7 @@ def _hedging_section(report: RiskReport, chart_paths: dict[str, str]) -> str:
         values = [c.stress_pnl[shock.scenario.name] for c in report.comparisons]
         stress_rows.append(
             [shock.scenario.name, money(values[0])]
-            + [f"{money(v)} ({1 - v / values[0]:.0%} smaller loss)" for v in values[1:]]
+            + [f"{money(v)} (hedge {'+' if v >= values[0] else ''}{money(v - values[0])})" for v in values[1:]]
         )
 
     return "\n".join(
@@ -239,7 +239,8 @@ def _hedging_section(report: RiskReport, chart_paths: dict[str, str]) -> str:
             table(["Method", "Measure", *names], var_rows, "llrrr"),
             f"\n![Hedge VaR comparison]({chart_paths['hedge_var']})\n",
             "### Stress losses, before vs. after\n",
-            "Puts are revalued after the full scenario move with VIX at its level at the end of the window.\n",
+            "Puts are revalued after the full scenario move with VIX at its level at the end of the window. "
+            "The bracket shows what the hedge added to the unhedged P&L.\n",
             table(["Scenario", *names], stress_rows, "lrrr"),
             f"\n![Stress comparison]({chart_paths['stress']})",
         ]
