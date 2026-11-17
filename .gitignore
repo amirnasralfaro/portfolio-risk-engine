@@ -1,0 +1,17 @@
+# Environment and secrets
+.venv/
+.env
+
+# Local data (rebuilt by the pipeline)
+data/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Personal study notes, never published
+LEARNING.md
+
+# OS
+.DS_Store
