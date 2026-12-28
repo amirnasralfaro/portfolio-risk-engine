@@ -16,6 +16,10 @@ OPENFIGI_URL = "https://api.openfigi.com/v3/mapping"
 OPENFIGI_BATCH_SIZE = 10
 OPENFIGI_PAUSE_SECONDS = 2.5
 
+# SEC allows 10 requests per second. One request every 0.2 s stays at half of that.
+SEC_MIN_INTERVAL_SECONDS = 0.2
+SEC_RETRY_STATUSES = (429, 500, 502, 503, 504)
+
 
 @dataclass(frozen=True)
 class FilingRef:
@@ -36,6 +40,33 @@ class FilingRef:
         )
 
 
+class RateLimitedSession(requests.Session):
+    """A session that spaces its requests, redirects and retries included."""
+
+    def __init__(self, min_interval: float = SEC_MIN_INTERVAL_SECONDS, attempts: int = 4) -> None:
+        super().__init__()
+        self.min_interval = min_interval
+        self.attempts = attempts
+        self._last_sent: float | None = None
+
+    def _wait_for_turn(self) -> None:
+        if self._last_sent is not None:
+            remaining = self.min_interval - (time.monotonic() - self._last_sent)
+            if remaining > 0:
+                time.sleep(remaining)
+        self._last_sent = time.monotonic()
+
+    def send(self, request: requests.PreparedRequest, **kwargs) -> requests.Response:
+        """Send one request, retrying when the server is busy."""
+        for attempt in range(self.attempts):
+            self._wait_for_turn()
+            response = super().send(request, **kwargs)
+            if response.status_code not in SEC_RETRY_STATUSES or attempt == self.attempts - 1:
+                return response
+            time.sleep(2**attempt)
+        raise AssertionError("unreachable: attempts must be at least 1")
+
+
 def edgar_session(user_agent: str) -> requests.Session:
     """Return a requests session carrying the User-Agent that SEC EDGAR requires."""
     if not user_agent or "@" not in user_agent:
@@ -43,17 +74,13 @@ def edgar_session(user_agent: str) -> requests.Session:
             "SEC EDGAR needs a User-Agent of the form 'Name email@example.com'. "
             "Set EDGAR_USER_AGENT in your .env file (see .env.example)."
         )
-    session = requests.Session()
+    session = RateLimitedSession()
     session.headers.update({"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"})
     return session
 
 
-def find_latest_13f(cik: str, session: requests.Session) -> FilingRef:
-    """Return the most recent original 13F-HR filing for a filer.
-
-    Amendments (13F-HR/A) are skipped because they often contain only a subset of
-    positions, e.g. holdings previously withheld under confidential treatment.
-    """
+def list_13f(cik: str, session: requests.Session, form: str = "13F-HR") -> list[FilingRef]:
+    """Return a filer's recent filings of one 13F form type, newest period first."""
     cik = str(int(cik))
     response = session.get(SUBMISSIONS_URL.format(cik=cik), timeout=30)
     response.raise_for_status()
@@ -62,14 +89,24 @@ def find_latest_13f(cik: str, session: requests.Session) -> FilingRef:
 
     candidates = [
         FilingRef(cik, submissions["name"], accession, filed, period)
-        for form, accession, filed, period in zip(
+        for filed_form, accession, filed, period in zip(
             recent["form"], recent["accessionNumber"], recent["filingDate"], recent["reportDate"]
         )
-        if form == "13F-HR"
+        if filed_form == form
     ]
-    if not candidates:
+    return sorted(candidates, key=lambda filing: (filing.report_date, filing.filing_date), reverse=True)
+
+
+def find_latest_13f(cik: str, session: requests.Session) -> FilingRef:
+    """Return the most recent original 13F-HR filing for a filer.
+
+    Amendments (13F-HR/A) are skipped because they often contain only a subset of
+    positions, e.g. holdings previously withheld under confidential treatment.
+    """
+    filings = list_13f(cik, session)
+    if not filings:
         raise LookupError(f"No 13F-HR filings found for CIK {cik}.")
-    return max(candidates, key=lambda filing: (filing.report_date, filing.filing_date))
+    return filings[0]
 
 
 def fetch_information_table(filing: FilingRef, session: requests.Session) -> bytes:
@@ -89,6 +126,16 @@ def fetch_information_table(filing: FilingRef, session: requests.Session) -> byt
         if b"infoTable" in content.content:
             return content.content
     raise LookupError(f"No information table found in filing {filing.accession}.")
+
+
+def fetch_cover_page(filing: FilingRef, session: requests.Session) -> bytes:
+    """Download the cover and summary page of a 13F filing."""
+    url = FILING_FILE_URL.format(
+        cik=filing.cik, accession=filing.accession.replace("-", ""), filename="primary_doc.xml"
+    )
+    response = session.get(url, timeout=30)
+    response.raise_for_status()
+    return response.content
 
 
 def _local_name(tag: str) -> str:
@@ -142,6 +189,28 @@ def parse_information_table(xml_bytes: bytes) -> pd.DataFrame:
         )
     )
     return holdings.sort_values("reported_value_usd", ascending=False, ignore_index=True)
+
+
+def table_totals(xml_bytes: bytes) -> dict[str, float]:
+    """Row count and value of the whole table, and the value that is not plain shares."""
+    rows = [entry for entry in ET.fromstring(xml_bytes).iter() if _local_name(entry.tag) == "infoTable"]
+    values = [float(_child_text(row, "value") or 0) for row in rows]
+    is_share = [not _child_text(row, "putCall") and _child_text(row, "sshPrnamtType") == "SH" for row in rows]
+    return {
+        "entries": len(rows),
+        "value": sum(values),
+        "excluded_value": sum(value for value, share in zip(values, is_share) if not share),
+    }
+
+
+def parse_cover_page(xml_bytes: bytes) -> dict[str, float | bool]:
+    """Read the totals the filer declares, and whether it withheld positions."""
+    root = ET.fromstring(xml_bytes)
+    return {
+        "entries": int(_child_text(root, "tableEntryTotal") or 0),
+        "value": float(_child_text(root, "tableValueTotal") or 0),
+        "confidential_omitted": _child_text(root, "isConfidentialOmitted").lower() in ("true", "1", "y"),
+    }
 
 
 def normalize_ticker(raw_ticker: str) -> str:
