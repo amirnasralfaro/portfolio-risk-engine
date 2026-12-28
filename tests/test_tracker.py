@@ -35,6 +35,17 @@ def test_hhi():
     assert tracker.hhi(pd.Series([7, 7, 7, 7])) == pytest.approx(2500)
 
 
+def test_real_hhi_of_tci():
+    # Source: the 12 values in TCI's 13F-HR for 2026-09-30,
+    #   https://www.sec.gov/Archives/edgar/data/1647251/000164725126000011/0001647251-26-000011-index.htm
+    # Each value / 49,583,884,496 in percent, squared:
+    # 890.04 + 484.84 + 171.03 + 125.51 + 58.34 + 47.86 + 5.17 + 5.13 + 3.04 + 2.69 + 1.88 + 0.00 = 1795.53
+    values = [14792625484, 10917930511, 6484531807, 5554909578, 3787134760, 3430344750,
+              1127199439, 1122649584, 864084551, 812471975, 679306442, 10695615]  # fmt: skip
+    assert sum(values) == 49_583_884_496
+    assert tracker.hhi(pd.Series(values)) == pytest.approx(1795.53, abs=0.1)
+
+
 # --- Changes and turnover ----------------------------------------------------------------------
 
 
@@ -158,6 +169,50 @@ def test_switch_between_share_classes_stays_a_sale_and_a_purchase():
     # Source: made up. Same issuer, but 100 shares sold and 55 bought: 0.55 fits no split.
     table = tracker.compare(positions(("AAAAAA101", "A", 100, 1000)), positions(("AAAAAA200", "A", 55, 550)))
     assert by_cusip(table)["action"].to_dict() == {"AAAAAA101": "closed", "AAAAAA200": "added"}
+
+
+def test_real_nvidia_split_at_appaloosa():
+    # Source: Appaloosa 13F-HR for 2024-03-31 and 2024-06-30,
+    #   https://www.sec.gov/Archives/edgar/data/1656456/000165645624000002/0001656456-24-000002-index.htm
+    #   https://www.sec.gov/Archives/edgar/data/1656456/000165645624000003/0001656456-24-000003-index.htm
+    # Split: 10-for-1, NVIDIA 8-K of 2024-06-07,
+    #   https://www.sec.gov/Archives/edgar/data/1045810/000104581024000144/nvda-20240607.htm
+    # 442,000 x 10 = 4,420,000. 690,000 - 4,420,000 = -3,730,000. / 4,420,000 = -84.39%.
+    # Unadjusted, 690,000 / 442,000 looks like a 56% purchase.
+    prior = positions(("67066G104", "NVIDIA", 442_000, 399_373_520))
+    current = positions(("67066G104", "NVIDIA", 690_000, 85_242_600))
+    assert tracker.compare(prior, current)["action"].tolist() == ["check_split"]
+    row = tracker.compare(prior, current, {"67066G104": 10}).iloc[0]
+    assert (row["action"], row["share_change"]) == ("cut", -3_730_000)
+    assert row["share_change_pct"] == pytest.approx(-84.39, abs=0.005)
+
+
+def test_real_chipotle_split_at_pershing_square():
+    # Source: Pershing Square 13F-HR for 2024-03-31 and 2024-06-30 (values rounded to $1,000),
+    #   https://www.sec.gov/Archives/edgar/data/1336528/000117266124002519/0001172661-24-002519-index.htm
+    #   https://www.sec.gov/Archives/edgar/data/1336528/000117266124003511/0001172661-24-003511-index.htm
+    # Split: 50-for-1, Chipotle 8-K of 2024-06-07,
+    #   https://www.sec.gov/Archives/edgar/data/1058090/000105809024000024/cmg-20240606.htm
+    # 743,984 x 50 = 37,199,200. 28,815,165 - 37,199,200 = -8,384,035. / 37,199,200 = -22.54%.
+    prior = positions(("169656105", "CHIPOTLE", 743_984, 2_162_590_000))
+    current = positions(("169656105", "CHIPOTLE", 28_815_165, 1_805_270_000))
+    row = tracker.compare(prior, current, {"169656105": 50}).iloc[0]
+    assert (row["action"], row["share_change"]) == ("cut", -8_384_035)
+    assert row["share_change_pct"] == pytest.approx(-22.54, abs=0.005)
+
+
+def test_real_capital_one_cut_at_berkshire():
+    # Source: Berkshire 13F-HR for 2026-06-30 and 2026-09-30, all lines for CUSIP 14040H105 added up,
+    #   https://www.sec.gov/Archives/edgar/data/1067983/000119312526352200/0001193125-26-352200-index.htm
+    #   https://www.sec.gov/Archives/edgar/data/1067983/000119312526463399/0001193125-26-463399-index.htm
+    # 1,150,000 - 3,000,000 = -1,850,000. / 3,000,000 = -61.67%.
+    # Prices in the filings: $200.62 and $193.07, so values are 601,860,000 and 222,030,500.
+    row = tracker.compare(
+        positions(("14040H105", "CAPITAL ONE", 3_000_000, 601_860_000)),
+        positions(("14040H105", "CAPITAL ONE", 1_150_000, 222_030_500)),
+    ).iloc[0]
+    assert (row["action"], row["split_ratio"], row["share_change"]) == ("cut", 1, -1_850_000)
+    assert row["share_change_pct"] == pytest.approx(-61.67, abs=0.005)
 
 
 def test_mixed_units_are_rejected():
@@ -285,6 +340,17 @@ def test_cover_mismatch_and_amendment_are_noted(tmp_path, fake):
     summary = (tmp_path / "2026-Q3.md").read_text()
     assert "worth $900, but its cover page says 1 rows and $901" in summary
     assert "an amendment (13F-HR/A) exists for 2026-09-30" in summary
+
+
+def test_values_filed_in_thousands_become_dollars(tmp_path):
+    # Source: made up. 100 shares worth "2" and "3" thousand: $2,000 and $3,000, or $20 and $30 a share.
+    site = FakeEdgar()
+    site.add("2026-03-31", info_table(("037833100", "APPLE", 100, 2, "")), cover(1, 2))
+    site.add("2026-06-30", info_table(("037833100", "APPLE", 100, 3, "")), cover(1, 3))
+    assert tracker.update(tmp_path, site, {CIK: NAME})[1] == []
+    saved = tracker.read_quarter(tmp_path / "2026-Q2.csv").iloc[0]
+    assert (saved["prior_value_usd"], saved["value_usd"]) == (2000, 3000)
+    assert "2026-Q2 values were filed in thousands" in saved["note"]
 
 
 # --- SEC rate limit ----------------------------------------------------------------------------

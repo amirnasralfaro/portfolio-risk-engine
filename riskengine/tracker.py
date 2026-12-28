@@ -34,6 +34,9 @@ SHARE_TOLERANCE = 0.001
 # The stock also moves during the quarter, so the price fit is loose.
 PRICE_TOLERANCE = 0.25
 
+# At or below this price ratio, a 3-for-2 or larger split is possible: 1/1.5, plus 8% for price moves.
+SPLIT_PRICE_RATIO = 0.72
+
 CHANGES = ("added", "increased", "cut", "closed")
 SHARE_COLUMNS = ("shares", "prior_shares", "prior_shares_adjusted", "share_change")
 
@@ -84,7 +87,7 @@ def looks_like_split(share_ratio: float, price_ratio: float) -> bool:
     # An exact 1.5x or 2x with a clear price fall: a small split in a rising stock, or a round purchase.
     small_split = price_ratio <= 0.85 and any(_near(share_ratio, n, SHARE_TOLERANCE) for n in (1.5, 2))
     smallest = SPLIT_RATIOS[0]
-    forward = price_ratio * smallest <= 1 + PRICE_TOLERANCE
+    forward = price_ratio <= SPLIT_PRICE_RATIO
     reverse = price_ratio / smallest >= 1 - PRICE_TOLERANCE and share_ratio * smallest <= 1 + PRICE_TOLERANCE
     return small_split or forward or reverse
 
@@ -247,7 +250,13 @@ def load_snapshot(filing: edgar.FilingRef, session: requests.Session) -> Snapsho
         )
     if cover["confidential_omitted"]:
         notes.append(f"{label} filing says some positions are withheld as confidential")
-    return Snapshot(filing, edgar.parse_information_table(xml), totals["excluded_value"], "; ".join(notes))
+    positions, excluded = edgar.parse_information_table(xml), totals["excluded_value"]
+    # The SEC has asked for whole dollars since January 2023, but some filers still use thousands.
+    if (positions["reported_value_usd"] / positions["shares"]).median() < 1:
+        positions["reported_value_usd"] *= 1000
+        excluded *= 1000
+        notes.append(f"{label} values were filed in thousands and are multiplied by 1,000 here")
+    return Snapshot(filing, positions, excluded, "; ".join(notes))
 
 
 def filer_rows(
@@ -342,7 +351,7 @@ def render_summary(frame: pd.DataFrame) -> str:
         f"# 13F changes, {quarter}",
         "",
         "Source: the 13F-HR filings linked below, compared with each filer's previous 13F-HR. "
-        "Common shares only; options and bonds are left out. Weights are shares of the reported 13F value, "
+        "Share positions only, ETFs and ADRs included; options and bonds are left out. Weights are shares of the reported 13F value, "
         "not of the whole fund. Method and limits: see the README.",
         "",
         "| Filer | 13F value | Positions | Top 10 | HHI (before) | Added | Increased | Cut | Closed | Unchanged | Turnover |",

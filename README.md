@@ -155,12 +155,26 @@ shares. The price here is the filing's own value / shares.
 1. If shares and price both fit a common ratio, the old share count is restated and marked `inferred`.
    This also applies to the other filers that hold the stock, even if they traded.
 2. If a split is possible but not clear, the position is marked `check_split` and not counted as a trade.
+   This covers any traded position whose price fell by 28% or more.
 3. To settle one, add the ratio and an SEC link to
    [`riskengine/confirmed_splits.csv`](riskengine/confirmed_splits.csv). A ratio of 1 means
    "checked, not a split". Then delete that quarter's two files and run again, while it is still the
    latest quarter.
 
-**Results.** Not available yet: the first live run is still to be done.
+**Results, Q3 2026** (30 September against 30 June). Full lists: [summary](reports/13f/2026-Q3.md),
+[CSV](reports/13f/2026-Q3.csv).
+
+| Filer | Positions | Top 10 | HHI | Like this many equal holdings | Turnover |
+|---|---:|---:|---:|---:|---:|
+| TCI | 12 | 98.6% | 1,796 | 5.6 | 0.6% |
+| Berkshire Hathaway | 30 | 89.4% | 1,232 | 8.1 | 0.9% |
+| Appaloosa | 24 | 80.4% | 875 | 11.4 | 16.9% |
+| Baupost | 21 | 77.0% | 817 | 12.2 | 11.5% |
+| Third Point | 36 | 62.0% | 536 | 18.6 | 52.6% |
+
+All five are concentrated: the top 10 positions hold 62% to 99% of the reported value. They do not all change
+slowly. TCI and Berkshire barely traded, while about half of Third Point's portfolio turned over. In this one
+quarter, the two most concentrated filers also traded the least.
 
 **Files and schedule.** Each quarter gets `reports/13f/<year>-Q<n>.csv` (all positions) and a `.md`
 summary. Filers report on different days, so new filers are added to the current quarter's files, but saved
@@ -176,6 +190,11 @@ sends at most 5 requests per second (the SEC limit is 10).
 - Five filers chosen by hand are not a sample of all managers, and one quarter does not prove a habit.
 - Small holdings may be left out of a 13F, so "closed" can mean "now too small to report".
 - Amendments (13F-HR/A) are noted but not included.
+- Values are used as filed. Baupost files in thousands of dollars, so its values are multiplied by 1,000.
+  Two filers can also report different prices for one stock: for SpaceX on 30 September 2026, Appaloosa's
+  filing implies $143.32 a share and Third Point's $150.86.
+- In Q3 2026 the price test flagged MasTec, Flex and NRG Energy. Their 10-Q filings show nearly unchanged
+  share counts, so all three are recorded as "not a split".
 - An exact doubling of a position while its price halves would be read as a split. A small split in a stock that
   rose more than about 70% could be missed. Spin-offs and mergers are not adjusted.
 - Share classes count as separate positions, which lowers the HHI slightly.
