@@ -139,6 +139,9 @@ What the numbers show:
   (`ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC)`), returns from `LAG()`, and the
   portfolio return series from a weighted `SUM ... GROUP BY date` that drops days where any
   holding has no price. Matrix work (covariance, simulation, Black-Scholes) stays in NumPy.
+- **Share counts are restated for splits.** Prices are split-adjusted but a 13F's share counts
+  are as of quarter end, so the engine compares the filing's own price (value / shares) with
+  the adjusted close that day and applies the split ratio when they differ by one.
 - **13F lines are aggregated per CUSIP.** Berkshire reports the same stock on several lines
   (one per manager), so share counts are summed. Option and bond rows are excluded.
 - **Foreign issuers use CINS codes.** Chubb (`H1467J104`) and Bending Spoons (`T19377109`)

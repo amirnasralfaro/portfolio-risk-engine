@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     connection = database.connect(args.db)
 
-    source_url = None
+    source_url = report_date = None
     if args.holdings:
         holdings = load_holdings_csv(args.holdings)
         source = f"holdings file `{args.holdings.name}`"
@@ -48,8 +48,11 @@ def main(argv: list[str] | None = None) -> int:
         holdings = filing_holdings
         source = f"{filing.filer_name} 13F-HR for period {filing.report_date} (filed {filing.filing_date})"
         source_url = filing.url
+        report_date = filing.report_date
 
-    results = analysis.run(connection, holdings, source, RiskSettings(), download=not args.offline)
+    results = analysis.run(
+        connection, holdings, source, RiskSettings(), download=not args.offline, report_date=report_date
+    )
     path = report.write_report(results, args.output, source_url)
     logging.info("Report written to %s", path)
     return 0

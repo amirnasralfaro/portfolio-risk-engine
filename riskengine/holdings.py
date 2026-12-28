@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 CUSIP_OVERRIDES_PATH = Path(__file__).with_name("cusip_overrides.csv")
 # A quarter end plus the 45-day filing deadline, with a margin for late filers.
 STALE_FILING_DAYS = 150
+# Common split ratios; their inverses cover reverse splits.
+SPLIT_RATIOS = (1.5, 2, 3, 4, 5, 6, 7, 8, 10, 15, 20, 25, 30, 40, 50)
+# Closes are dividend-adjusted too, so allow for a payment or two since the quarter end.
+SPLIT_TOLERANCE = 0.04
 
 
 def load_holdings_csv(path: Path | str) -> pd.DataFrame:
@@ -85,6 +89,58 @@ def load_holdings_13f(
     holdings = (
         positions.dropna(subset=["ticker"])
         .groupby("ticker", as_index=False)
-        .agg(shares=("shares", "sum"), issuer=("issuer", "first"), cusip=("cusip", "first"))
+        .agg(
+            shares=("shares", "sum"),
+            issuer=("issuer", "first"),
+            cusip=("cusip", "first"),
+            reported_value_usd=("reported_value_usd", "sum"),
+        )
     )
     return holdings, filing
+
+
+def split_factor(reported_price: float, adjusted_close: float) -> float:
+    """Shares held now per share reported, judged from two prices for the same day.
+
+    A later 4-for-1 split divides the adjusted close by 4 but leaves the filing's own price
+    (value / shares) alone, so their ratio is the split ratio. Returns 1.0 if no split fits.
+    """
+    if not (reported_price > 0 and adjusted_close > 0):
+        return 1.0
+    ratio = reported_price / adjusted_close
+    for split in SPLIT_RATIOS:
+        for candidate in (float(split), 1 / split):
+            if abs(ratio / candidate - 1) <= SPLIT_TOLERANCE:
+                return candidate
+    return 1.0
+
+
+def adjust_for_splits(
+    holdings: pd.DataFrame, connection: sqlite3.Connection, report_date: str
+) -> pd.DataFrame:
+    """Restate 13F share counts for splits after the quarter end.
+
+    Prices are split-adjusted through today but the filing's share counts are not, so without
+    this a 4-for-1 split would shrink a position to a quarter of its value.
+    """
+    # A few days back, in case the quarter ended on a weekend or holiday.
+    start = (pd.Timestamp(report_date) - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    history = database.price_history(connection, list(holdings["ticker"]), start, report_date)
+    if history.empty:
+        logger.warning("No prices around %s; share counts not checked for splits", report_date)
+        return holdings
+    closes = holdings["ticker"].map(history.ffill().iloc[-1])
+    reported = holdings["reported_value_usd"] / holdings["shares"]
+
+    adjusted = holdings.copy()
+    factors = [split_factor(price, close) for price, close in zip(reported, closes)]
+    adjusted["shares"] = holdings["shares"] * factors
+    for ticker, factor, price, close in zip(holdings["ticker"], factors, reported, closes):
+        if factor != 1.0:
+            logger.warning("%s: share count multiplied by %g for a split after %s", ticker, factor, report_date)
+        elif pd.notna(close) and abs(price / close - 1) > 0.10:
+            logger.warning(
+                "%s: filing implies $%.2f a share on %s but the adjusted close is $%.2f; check this holding",
+                ticker, price, report_date, close,
+            )
+    return adjusted
