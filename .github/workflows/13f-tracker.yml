@@ -1,0 +1,41 @@
+name: Weekly 13F check
+
+on:
+  schedule:
+    - cron: "17 13 * * 1" # Mondays, 13:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: 13f-tracker
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Check SEC EDGAR for new filings
+        env:
+          EDGAR_USER_AGENT: ${{ secrets.EDGAR_USER_AGENT }}
+        run: python run_13f.py
+      # Runs even if one filer failed, so the others are still saved. The job stays red.
+      - name: Commit only if there is a new filing
+        if: ${{ !cancelled() }}
+        run: |
+          [ -d reports/13f ] || exit 0
+          git add reports/13f
+          if git diff --cached --quiet; then
+            echo "No new filings."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Add new 13F filings"
+          git push

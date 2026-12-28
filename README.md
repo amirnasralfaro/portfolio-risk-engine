@@ -71,7 +71,7 @@ python run_report.py                                    # Berkshire Hathaway's l
 python run_report.py --cik <CIK>                        # any other 13F filer by SEC CIK
 python run_report.py --holdings examples/sample_holdings.csv --output reports/sample
 python run_report.py --offline                          # reuse prices already in data/risk.db
-pytest                                                  # 29 tests, no network needed
+pytest                                                  # all tests, no network needed
 ```
 
 A holdings CSV needs only two columns:
@@ -133,6 +133,55 @@ What the numbers show:
   and sector risk an index hedge can't remove, mostly the concentration in Apple, American
   Express and the banks.
 
+## 13F change tracker
+
+**Question.** How concentrated are well-known portfolios, and how slowly do they change?
+
+**Method.** [`run_13f.py`](run_13f.py) compares the two latest 13F-HR filings of Berkshire Hathaway
+(CIK 1067983), Appaloosa (1656456), Baupost (1061768), TCI Fund Management (1647251) and Third Point
+(1040273). Each CIK was checked against the name in SEC EDGAR, and every run checks it again.
+
+- Every number comes from the SEC filings. No Yahoo data is used.
+- Weights are each common-share position's share of the reported value. Options and bonds are left out.
+- Concentration is the HHI: the sum of squared percentage weights. One holding scores 10,000, and
+  n equal holdings score 10,000 / n.
+- Turnover is the estimated value traded, divided by the value of both portfolios added together. It is 0% with no
+  trades and 100% if everything was replaced. Trades are priced at the average of the two quarter-end prices.
+- Each filing's rows and total value are checked against its own cover page.
+
+**Splits.** A split multiplies the shares and divides the price, while a purchase changes only the
+shares. The price here is the filing's own value / shares.
+
+1. If shares and price both fit a common ratio, the old share count is restated and marked `inferred`.
+   This also applies to the other filers that hold the stock, even if they traded.
+2. If a split is possible but not clear, the position is marked `check_split` and not counted as a trade.
+3. To settle one, add the ratio and an SEC link to
+   [`riskengine/confirmed_splits.csv`](riskengine/confirmed_splits.csv). A ratio of 1 means
+   "checked, not a split". Then delete that quarter's two files and run again, while it is still the
+   latest quarter.
+
+**Results.** Not available yet: the first live run is still to be done.
+
+**Files and schedule.** Each quarter gets `reports/13f/<year>-Q<n>.csv` (all positions) and a `.md`
+summary. Filers report on different days, so new filers are added to the current quarter's files, but saved
+rows never change. A GitHub Actions job checks every Monday and commits only when there is a new
+filing. It needs a repository secret named `EDGAR_USER_AGENT`, in the same form as in `.env`, and
+sends at most 5 requests per second (the SEC limit is 10).
+
+**Limits.**
+
+- A 13F shows US-listed long positions only: no cash, shorts, most foreign shares or private holdings.
+  A high HHI can overstate how concentrated the whole fund is.
+- It is a quarter-end snapshot filed up to 45 days later. Trades within the quarter are invisible.
+- Five filers chosen by hand are not a sample of all managers, and one quarter does not prove a habit.
+- Small holdings may be left out of a 13F, so "closed" can mean "now too small to report".
+- Amendments (13F-HR/A) are noted but not included.
+- An exact doubling of a position while its price halves would be read as a split. A small split in a stock that
+  rose more than about 70% could be missed. Spin-offs and mergers are not adjusted.
+- Share classes count as separate positions, which lowers the HHI slightly.
+- GitHub turns off scheduled jobs in public repositories after 60 days without activity, and filings
+  are about 90 days apart. Re-enable the job in the Actions tab if that happens.
+
 ## Design notes
 
 - **SQL where it's natural.** Weights come from each ticker's latest close
@@ -184,9 +233,12 @@ What the numbers show:
 
 ```
 run_report.py              one-command entry point
+run_13f.py                 13F change tracker entry point
 riskengine/
   config.py                settings and stress windows
   edgar.py                 13F download, parsing, CUSIP/CINS -> ticker
+  tracker.py               13F change tracker: splits, HHI, changes, quarterly files
+  confirmed_splits.csv     splits checked by hand against an SEC filing
   holdings.py              CSV and 13F holdings loaders
   cusip_overrides.csv      manual CUSIP -> ticker fixes
   prices.py                yfinance downloads
