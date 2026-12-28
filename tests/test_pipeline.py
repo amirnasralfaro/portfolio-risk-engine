@@ -51,3 +51,28 @@ def test_full_pipeline_writes_report(tmp_path):
     for heading in ("## Portfolio risk", "## VaR backtest", "## Stress tests", "## Hedging"):
         assert heading in text
     assert len(list((tmp_path / "out" / "charts").glob("*.png"))) == 6
+
+
+def test_pipeline_restates_13f_shares_after_split(tmp_path):
+    connection = database.connect(tmp_path / "test.db")
+    closes = synthetic_prices()
+    database.upsert_prices(connection, closes)
+    report_date = closes.index[-30]
+    price, other = closes.loc[report_date, ["AAA", "BBB"]]
+    # Filed before a 4-for-1 split: a quarter of today's shares at four times the adjusted price.
+    holdings = pd.DataFrame(
+        {
+            "ticker": ["AAA", "BBB"],
+            "shares": [1_000.0, 2_000.0],
+            "reported_value_usd": [1_000 * 4 * price, 2_000 * other],
+        }
+    )
+    market = MarketSnapshot(spy_price=500.0, vix=20.0, risk_free_rate=0.04, es_price=5_000.0)
+
+    results = analysis.run(
+        connection, holdings, "synthetic", RiskSettings(monte_carlo_paths=5_000), download=False,
+        market=market, report_date=report_date.strftime("%Y-%m-%d"),
+    )
+
+    expected = 4_000 * closes["AAA"].iloc[-1] + 2_000 * closes["BBB"].iloc[-1]
+    assert abs(results.portfolio_value - expected) < 1

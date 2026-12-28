@@ -16,6 +16,7 @@ from riskengine.config import (
     VIX_TICKER,
     RiskSettings,
 )
+from riskengine.holdings import adjust_for_splits
 
 logger = logging.getLogger(__name__)
 
@@ -119,10 +120,17 @@ def run(
     settings: RiskSettings,
     download: bool = True,
     market: hedging.MarketSnapshot | None = None,
+    report_date: str | None = None,
 ) -> RiskReport:
-    """Run the full risk analysis for `holdings` (columns: ticker, shares[, issuer, cusip])."""
+    """Run the full risk analysis for `holdings` (columns: ticker, shares[, issuer, cusip]).
+
+    Pass a 13F's `report_date` (with a `reported_value_usd` column) to restate its share
+    counts for later splits. CSV share counts are taken as current.
+    """
     if download:
         refresh_prices(connection, list(holdings["ticker"]), settings)
+    if report_date:
+        holdings = adjust_for_splits(holdings, connection, report_date)
 
     window_end = date.today().isoformat()
     window_start = (date.today() - timedelta(days=round(365.25 * settings.history_years))).isoformat()
