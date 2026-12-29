@@ -53,7 +53,7 @@ yfinance daily prices (2008 -> today) ──────────────
 Python 3.10 or newer.
 
 ```bash
-git clone https://github.com/sling54/portfolio-risk-engine.git
+git clone https://github.com/amirnasralfaro/portfolio-risk-engine.git
 cd portfolio-risk-engine
 python3 -m venv .venv
 source .venv/bin/activate
